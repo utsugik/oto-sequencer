@@ -91,6 +91,20 @@ summary{padding:8px 0;cursor:pointer}
 }
 .adj output{flex:0 0 6.5em;text-align:center;font-size:17px;color:var(--text);font-weight:700}
 
+#count{
+  position:fixed;inset:0;z-index:10;background:rgba(15,17,21,.96);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+  padding:20px;text-align:center;
+}
+#countnum{font-size:150px;font-weight:800;line-height:1}
+#count.rec #countnum{font-size:64px;color:var(--stop)}
+#counttext{font-size:22px;font-weight:700;margin:0}
+#countbar{width:80%;max-width:360px;height:10px;border-radius:5px;background:var(--panel);overflow:hidden}
+#countbar i{display:block;height:100%;width:0;background:var(--stop)}
+#countstop{
+  width:80%;max-width:360px;background:var(--stop);color:#fff;border:4px solid #fff;
+  border-radius:20px;font-size:28px;font-weight:800;padding:20px 8px;
+}
 .spacer{flex:1}
 #dock{
   position:sticky;bottom:0;background:var(--bg);
@@ -169,6 +183,14 @@ summary{padding:8px 0;cursor:pointer}
   </div>
 </section>
 
+<!-- 録音前のカウントと録音中の表示 -->
+<div id="count" hidden aria-live="assertive">
+  <div id="countnum">3</div>
+  <p id="counttext">まもなく録音します</p>
+  <div id="countbar" hidden><i></i></div>
+  <button id="countstop" hidden>■ 録音おわり</button>
+</div>
+
 <script>
 'use strict';
 /* =====================================================================
@@ -185,6 +207,7 @@ const TEMPO_BEATS = {                     // 16マスが1周する拍数
 const VOLUMES = { large: 1.0, mid: 0.45, small: 0.18 };
 const SLICE_SEC = 0.4;                    // 録った音から切り出す長さ（秒）
 const MAX_REC_MS = 3000;                  // 録音の最長時間
+const COUNT_SEC = 3;                      // 録音前のカウント（秒）
 const ADJ_LIMIT_MS = 100, ADJ_STEP_MS = 10;
 const LOOKAHEAD_SEC = 0.12;               // 何秒先まで発音を予約するか
 const TICK_MS = 25;                       // 予約の見回り間隔
@@ -407,8 +430,8 @@ function cutSound(data, sr) {
     for (let i = f * fr, e = i + fr; i < e; i++) { const a = Math.abs(data[i]); if (a > m) m = a; }
     env[f] = m;
   }
-  // ボタンを押す音を拾わないよう、最初と最後を少し除いて探す
-  const fMin = Math.ceil(Math.min(sr * 0.15, n * 0.2) / fr);
+  // 「録音おわり」を押す音を拾わないよう、最後を少し除いて探す（最初もごく短く除く）
+  const fMin = Math.ceil(Math.min(sr * 0.02, n * 0.2) / fr);
   const fMax = Math.floor((n - (n > sr * 0.6 ? sr * 0.08 : 0)) / fr);
   let pk = 0, pf = -1;
   for (let f = fMin; f < fMax; f++) if (env[f] > pk) { pk = env[f]; pf = f; }
@@ -542,6 +565,35 @@ function recUi() {
   $('#recbar').hidden = !on;
 }
 
+// 録音の前に 3・2・1 を数字と音で知らせる。音は録音が始まる前に鳴り終わる。
+function countdown() {
+  const box = $('#count'), num = $('#countnum');
+  box.classList.remove('rec');
+  $('#counttext').textContent = 'まもなく録音します';
+  $('#countbar').hidden = true; $('#countstop').hidden = true;
+  box.hidden = false;
+  const t0 = ctx.currentTime + 0.05;
+  for (let i = 0; i < COUNT_SEC; i++) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = t0 + i;
+    o.frequency.value = 880;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.35, t + 0.005);
+    g.gain.setValueAtTime(0.35, t + 0.08);
+    g.gain.linearRampToValueAtTime(0, t + 0.1);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(t); o.stop(t + 0.12);
+  }
+  return new Promise(res => {
+    let left = COUNT_SEC;
+    num.textContent = left;
+    const id = setInterval(() => {
+      left--;
+      if (left > 0) num.textContent = left;
+      else { clearInterval(id); res(); }
+    }, 1000);
+  });
+}
+
 async function startRec() {
   if (recState !== 'idle' || !ctx) return;
   if (!canMic()) { showMicHelp('unsupported'); return; }
@@ -559,6 +611,9 @@ async function startRec() {
     return;
   }
   showMicHelp(null);
+  say('');
+  if (ctx.state !== 'running') { try { await ctx.resume(); } catch (e) {} }
+  await countdown();
   mediaRec = null;
   if (window.MediaRecorder && !forcePcm) {
     try { mediaRec = new MediaRecorder(stream); } catch (e) { mediaRec = null; }
@@ -579,12 +634,16 @@ async function startRec() {
     pcmNodes = { src, proc, zero };
   }
   recState = 'rec'; recUi(); say('録音中… 音を出してください');
+  $('#count').classList.add('rec');
+  $('#countnum').textContent = '● 録音中';
+  $('#counttext').textContent = '音を出してください';
+  $('#countbar').hidden = false; $('#countstop').hidden = false;
   recStartAt = performance.now();
   recTimer = setTimeout(stopRec, MAX_REC_MS);
-  const bar = $('#recbar i');
+  const bar = $('#recbar i'), bar2 = $('#countbar i');
   (function anim() {
     if (recState !== 'rec') return;
-    bar.style.width = Math.min(100, (performance.now() - recStartAt) / MAX_REC_MS * 100) + '%';
+    bar.style.width = bar2.style.width = Math.min(100, (performance.now() - recStartAt) / MAX_REC_MS * 100) + '%';
     recAnim = requestAnimationFrame(anim);
   })();
 }
@@ -593,6 +652,7 @@ function stopRec() {
   if (recState !== 'rec') return;
   clearTimeout(recTimer); cancelAnimationFrame(recAnim);
   recState = 'busy'; recUi(); say('');
+  $('#count').hidden = true;
   if (mediaRec) {
     try { mediaRec.stop(); } catch (e) { stopStream(); endRec(null, 0, true); }
   } else {
@@ -742,6 +802,7 @@ $('#play').addEventListener('click', () => {
 $('#rec').addEventListener('click', () => {
   if (recState === 'idle') startRec(); else if (recState === 'rec') stopRec();
 });
+$('#countstop').addEventListener('click', stopRec);
 $('#preview').addEventListener('click', preview);
 
 // 動作確認用（画面には出ない）
