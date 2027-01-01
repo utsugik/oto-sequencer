@@ -100,13 +100,9 @@ header span{font-size:14px;color:var(--dim)}
   background:var(--on);opacity:.9;pointer-events:none;display:none;
 }
 .pad.on i{display:block}
-.padwide{grid-column:1 / -1}
-.padwide .pad{padding-bottom:46%;background-size:25% 50%}
-#reverse{
-  grid-column:1 / -1;background:var(--panel);border:2px solid var(--line);border-radius:12px;
-  font-size:19px;font-weight:700;padding:12px 2px;min-height:64px;touch-action:none;-webkit-touch-callout:none;
-}
-#reverse.on{background:var(--on);border-color:var(--on);color:#1a1200}
+#reverse{display:block;width:100%;background-image:none;font-size:56px;font-weight:700}
+#reverse span{position:absolute;left:0;top:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center}
+#reverse.on{background-color:var(--on);border-color:var(--on);color:#1a1200}
 .padaxis{margin-top:4px;font-size:12px;color:var(--dim);text-align:center;white-space:nowrap}
 
 
@@ -189,12 +185,16 @@ header span{font-size:14px;color:var(--dim)}
       <div class="pad" id="padRepeat" role="group" aria-label="リピート"><i></i></div>
       <div class="padaxis">左右：細かさ　上下：量</div>
     </div>
-    <div class="padwide">
-      <div class="padname">ディレイ（やまびこ）</div>
+    <div>
+      <div class="padname">ディレイ</div>
       <div class="pad" id="padDelay" role="group" aria-label="ディレイ"><i></i></div>
-      <div class="padaxis">左右：やまびこの間隔　上下：くり返す回数</div>
+      <div class="padaxis">左右：間隔　上下：回数</div>
     </div>
-    <button id="reverse" aria-pressed="false">◀ 逆再生（押している間）</button>
+    <div>
+      <div class="padname">逆再生</div>
+      <button class="pad" id="reverse" aria-pressed="false" aria-label="逆再生"><span>◀</span></button>
+      <div class="padaxis">押している間だけ</div>
+    </div>
   </div>
 
   <div class="spacer"></div>
