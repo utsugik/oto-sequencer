@@ -57,11 +57,11 @@ header span{font-size:14px;color:var(--dim)}
 
 .row{display:flex;align-items:stretch;gap:7px}
 .label{
-  flex:0 0 4.3em;display:flex;align-items:center;font-size:15px;color:var(--dim);font-weight:600;white-space:nowrap;
+  flex:0 0 2.6em;display:flex;align-items:center;font-size:15px;color:var(--dim);font-weight:600;white-space:nowrap;
 }
 .seg{
   flex:1;background:var(--panel);border:2px solid var(--line);border-radius:12px;
-  font-size:19px;font-weight:700;padding:12px 2px;min-height:52px;
+  font-size:18px;font-weight:700;padding:12px 2px;min-height:52px;white-space:nowrap;
 }
 .seg[aria-pressed="true"]{background:#fff;border-color:#fff;color:#111}
 .seg[aria-pressed="true"]::before{content:"✓ "}
@@ -71,25 +71,18 @@ header span{font-size:14px;color:var(--dim)}
   font-size:19px;font-weight:700;padding:12px 2px;min-height:56px;
 }
 .act:disabled{opacity:.45}
-#rec.recording{background:var(--stop);border-color:var(--stop);color:#fff}
+#rec{background:var(--stop);border-color:var(--stop);color:#fff}
+#rec.recording{border-color:#fff}
 #recbar{height:6px;border-radius:3px;background:var(--panel);overflow:hidden}
 #recbar i{display:block;height:100%;width:0;background:var(--stop)}
 
-#msg{min-height:1.5em;font-size:16px;line-height:1.5;text-align:center;font-weight:600}
+#msg{min-height:1.5em;font-size:15px;line-height:1.5;text-align:center;font-weight:600}
 #help{
   font-size:15px;line-height:1.6;background:var(--panel);border:2px solid var(--line);
   border-radius:12px;padding:10px 12px;
 }
 #help b{display:block;font-size:16px}
 
-details{font-size:15px;color:var(--dim)}
-summary{padding:8px 0;cursor:pointer}
-.adj{display:flex;align-items:center;gap:7px}
-.adj button{
-  flex:1;background:var(--panel);border:2px solid var(--line);border-radius:12px;
-  font-size:17px;font-weight:700;padding:10px 2px;color:var(--text);
-}
-.adj output{flex:0 0 6.5em;text-align:center;font-size:17px;color:var(--text);font-weight:700}
 
 #count{
   position:fixed;inset:0;z-index:10;background:rgba(15,17,21,.96);
@@ -145,36 +138,18 @@ summary{padding:8px 0;cursor:pointer}
 
   <div class="row" role="group" aria-label="速さ">
     <span class="label">速さ</span>
-    <button class="seg" data-tempo="normal">普通</button>
-    <button class="seg" data-tempo="triplet">3連符</button>
-    <button class="seg" data-tempo="double">倍</button>
-  </div>
-
-  <div class="row" role="group" aria-label="音量">
-    <span class="label">音量</span>
-    <button class="seg" data-vol="large">大</button>
-    <button class="seg" data-vol="mid">中</button>
-    <button class="seg" data-vol="small">小</button>
+    <button class="seg" data-tempo="normal">ゆっくり</button>
+    <button class="seg" data-tempo="triplet">ふつう</button>
+    <button class="seg" data-tempo="double">はやい</button>
   </div>
 
   <div class="row">
-    <span class="label">自分の音</span>
     <button id="rec" class="act">● 録音</button>
     <button id="preview" class="act">♪ 試し聴き</button>
   </div>
   <div id="recbar" hidden><i></i></div>
   <div id="msg" aria-live="polite"></div>
   <div id="help" hidden></div>
-
-  <details>
-    <summary>こまかい設定</summary>
-    <div class="adj">
-      <button id="earlier">◀ はやく</button>
-      <output id="adjval">0 ミリ秒</output>
-      <button id="later">おそく ▶</button>
-    </div>
-    <p style="margin:8px 0 0">まわりとタイミングがずれるときだけ使います。</p>
-  </details>
 
   <div class="spacer"></div>
   <div id="dock">
@@ -200,16 +175,15 @@ const BPM = 60;                           // 基準の速さ（1分間の拍数�
 const EPOCH_MS = Date.UTC(2027, 0, 1);    // 全端末共通の起点（2027-01-01 00:00:00 UTC）
 const STEPS = 16;                         // マスの数
 const TEMPO_BEATS = {                     // 16マスが1周する拍数
-  normal: 4,                              //   普通
-  triplet: 3,                             //   3連符（普通の 4/3 倍の速さ）
-  double: 2                               //   倍
+  normal: 4,                              //   ゆっくり（基準。1拍に4マス）
+  triplet: 3,                             //   ふつう（3連符。ゆっくりの 4/3 倍の速さ）
+  double: 2                               //   はやい（ゆっくりの 2 倍）
 };
-const VOLUMES = { large: 1.0, mid: 0.45, small: 0.18 };
+const VOLUME = 1.0;                       // アプリ側の音量（音の大きさはスマートフォン本体の音量で変える）
 const SLICE_SEC = 0.4;                    // 1回の発音の最短の長さ（秒）。繋がったマスはその分だけ長く鳴る
 const KEEP_SEC = 3.0;                     // 録った音を立ち上がりから最長何秒ぶん保存するか
 const MAX_REC_MS = 3000;                  // 録音の最長時間
 const COUNT_SEC = 3;                      // 録音前のカウント（秒）
-const ADJ_LIMIT_MS = 100, ADJ_STEP_MS = 10;
 const LOOKAHEAD_SEC = 0.12;               // 何秒先まで発音を予約するか
 const TICK_MS = 25;                       // 予約の見回り間隔
 const DEFAULT_PATTERN = [1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0];
@@ -235,14 +209,12 @@ let silentEl = null;
 let shownStep = -1, rafId = 0;
 
 function loadState() {
-  const d = { pattern: DEFAULT_PATTERN.slice(), tempo: 'normal', vol: 'large', adj: 0, micAsked: false };
+  const d = { pattern: DEFAULT_PATTERN.slice(), tempo: 'normal', adj: 0, micAsked: false };
   try {
     const s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
     if (s) {
       if (Array.isArray(s.pattern) && s.pattern.length === STEPS) d.pattern = s.pattern.map(v => v ? 1 : 0);
       if (s.tempo in TEMPO_BEATS) d.tempo = s.tempo;
-      if (s.vol in VOLUMES) d.vol = s.vol;
-      if (Number.isFinite(s.adj)) d.adj = Math.max(-ADJ_LIMIT_MS, Math.min(ADJ_LIMIT_MS, s.adj));
       d.micAsked = !!s.micAsked;
     }
   } catch (e) {}
@@ -282,7 +254,7 @@ async function idbGet(key) {
 /* =====================================================================
    時間の計算（全員の頭をそろえる部分）
    ===================================================================== */
-// 1マスの長さ（ミリ秒）。普通=150、3連符=112.5、倍=75（BPM100のとき。60なら 250、187.5、125）
+// 1マスの長さ（ミリ秒）。ゆっくり=150、ふつう=112.5、はやい=75（BPM100のとき。60なら 250、187.5、125）
 function stepMs(tempo) {
   return TEMPO_BEATS[tempo || state.tempo] * 60000 / BPM / STEPS;
 }
@@ -410,7 +382,7 @@ function initAudio() {
   setSession('playback');                 // 消音スイッチでも鳴るようにする（使える機種のみ）
   const AC = window.AudioContext || window.webkitAudioContext;
   ctx = new AC({ latencyHint: 'interactive' });
-  master = ctx.createGain(); master.gain.value = VOLUMES[state.vol];
+  master = ctx.createGain(); master.gain.value = VOLUME;
   gate = ctx.createGain(); gate.gain.value = 0;
   gate.connect(master); master.connect(ctx.destination);
   soundBuf = makeDefaultSound();
@@ -743,7 +715,7 @@ function endRec(data, sr, failed) {
   if (cut) {
     soundBuf = toBuffer(cut, sr);
     idbSet('sound', { sr, pcm: cut }).catch(() => {});
-    say('録れました。録り直しは何度でもできます。');
+    say('録音が完了しました。録音は何度でもできます。');
   } else {
     say(failed ? 'うまく録れませんでした。もう一度「● 録音」を押してください。'
                : '音が小さかったようです。もう一度、近くで録ってください。');
@@ -780,10 +752,6 @@ function paintCell(i) {
 function paintSegs() {
   document.querySelectorAll('[data-tempo]').forEach(b =>
     b.setAttribute('aria-pressed', b.dataset.tempo === state.tempo ? 'true' : 'false'));
-  document.querySelectorAll('[data-vol]').forEach(b =>
-    b.setAttribute('aria-pressed', b.dataset.vol === state.vol ? 'true' : 'false'));
-  const a = state.adj;
-  $('#adjval').textContent = (a > 0 ? '+' : '') + a + ' ミリ秒';
 }
 
 buildGrid(); paintSegs();
@@ -812,16 +780,6 @@ $('#micok').addEventListener('click', async () => {
 document.querySelectorAll('[data-tempo]').forEach(b => b.addEventListener('click', () => {
   state.tempo = b.dataset.tempo; freshStart = true; paintSegs(); saveState();
 }));
-document.querySelectorAll('[data-vol]').forEach(b => b.addEventListener('click', () => {
-  state.vol = b.dataset.vol; paintSegs(); saveState();
-  if (master) master.gain.setTargetAtTime(VOLUMES[state.vol], ctx.currentTime, 0.01);
-}));
-function nudge(d) {
-  state.adj = Math.max(-ADJ_LIMIT_MS, Math.min(ADJ_LIMIT_MS, state.adj + d));
-  paintSegs(); saveState();
-}
-$('#earlier').addEventListener('click', () => nudge(-ADJ_STEP_MS));
-$('#later').addEventListener('click', () => nudge(ADJ_STEP_MS));
 
 // 「鳴らす／止める」は指がふれた瞬間に反応させる
 let playTouchAt = 0;
