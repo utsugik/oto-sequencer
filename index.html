@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>音のシーケンサー</title>
+<style>
+:root{
+  --bg:#0f1115; --panel:#1b1f27; --line:#465066; --text:#f4f5f7; --dim:#aab1bf;
+  --on:#ffb700; --stop:#ff5a4d; --go:#35c26b;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{
+  margin:0;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif;
+  -webkit-user-select:none;user-select:none;touch-action:manipulation;
+  -webkit-text-size-adjust:100%;overscroll-behavior:none;
+}
+button{font:inherit;color:inherit;border:0;margin:0;cursor:pointer;touch-action:manipulation}
+[hidden]{display:none!important}
+
+.screen{
+  min-height:100vh;min-height:100dvh;max-width:520px;margin:0 auto;
+  padding:calc(12px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom));
+  display:flex;flex-direction:column;
+}
+
+/* ---- 最初の画面・マイクの説明 ---- */
+.center{justify-content:center;align-items:stretch;gap:28px;text-align:center}
+.center h1{font-size:34px;margin:0;letter-spacing:.04em}
+.center p{font-size:19px;line-height:1.7;margin:0;color:var(--text);word-break:keep-all;overflow-wrap:anywhere}
+.center p.sub{font-size:17px;color:var(--dim)}
+.big{
+  background:var(--go);color:#06210f;font-weight:800;font-size:30px;
+  border-radius:20px;padding:26px 10px;
+}
+.big:disabled{opacity:.5}
+
+/* ---- メイン画面 ---- */
+#main{gap:10px}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+header h1{font-size:17px;margin:0;font-weight:700}
+header span{font-size:14px;color:var(--dim)}
+
+#grid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.cell{
+  position:relative;height:clamp(50px,9.2vh,86px);
+  background:var(--panel);border:2px solid var(--line);border-radius:12px;
+  color:var(--dim);
+}
+.cell .num{position:absolute;left:7px;top:4px;font-size:13px;font-weight:600}
+.cell .dot{font-size:30px;line-height:1;visibility:hidden}
+.cell[aria-pressed="true"]{background:var(--on);border-color:var(--on);color:#1a1200}
+.cell[aria-pressed="true"] .dot{visibility:visible}
+.cell.now{outline:4px solid #fff;outline-offset:-1px;transform:scale(1.07);z-index:1}
+
+.row{display:flex;align-items:stretch;gap:7px}
+.label{
+  flex:0 0 4.3em;display:flex;align-items:center;font-size:15px;color:var(--dim);font-weight:600;white-space:nowrap;
+}
+.seg{
+  flex:1;background:var(--panel);border:2px solid var(--line);border-radius:12px;
+  font-size:19px;font-weight:700;padding:12px 2px;min-height:52px;
+}
+.seg[aria-pressed="true"]{background:#fff;border-color:#fff;color:#111}
+.seg[aria-pressed="true"]::before{content:"✓ "}
+
+.act{
+  flex:1;background:var(--panel);border:2px solid var(--line);border-radius:12px;
+  font-size:19px;font-weight:700;padding:12px 2px;min-height:56px;
+}
+.act:disabled{opacity:.45}
+#rec.recording{background:var(--stop);border-color:var(--stop);color:#fff}
+#recbar{height:6px;border-radius:3px;background:var(--panel);overflow:hidden}
+#recbar i{display:block;height:100%;width:0;background:var(--stop)}
+
+#msg{min-height:1.5em;font-size:16px;line-height:1.5;text-align:center;font-weight:600}
+#help{
+  font-size:15px;line-height:1.6;background:var(--panel);border:2px solid var(--line);
+  border-radius:12px;padding:10px 12px;
+}
+#help b{display:block;font-size:16px}
+
+details{font-size:15px;color:var(--dim)}
+summary{padding:8px 0;cursor:pointer}
+.adj{display:flex;align-items:center;gap:7px}
+.adj button{
+  flex:1;background:var(--panel);border:2px solid var(--line);border-radius:12px;
+  font-size:17px;font-weight:700;padding:10px 2px;color:var(--text);
+}
+.adj output{flex:0 0 6.5em;text-align:center;font-size:17px;color:var(--text);font-weight:700}
+
+.spacer{flex:1}
+#dock{
+  position:sticky;bottom:0;background:var(--bg);
+  padding:8px 0 calc(4px + env(safe-area-inset-bottom));margin-bottom:calc(-1 * env(safe-area-inset-bottom));
+}
+#play{
+  width:100%;border-radius:20px;font-size:32px;font-weight:800;padding:20px 8px;min-height:88px;
+  background:var(--go);color:#06210f;border:4px solid var(--go);
+}
+#play.playing{background:var(--stop);border-color:#fff;color:#fff}
+#hint{margin:6px 0 0;font-size:13px;color:var(--dim);text-align:center}
+</style>
+</head>
+<body>
+
+<!-- 1. 最初の画面 -->
+<section id="intro" class="screen center">
+  <h1>音のシーケンサー</h1>
+  <p>自分の音で、リズムを作ります。</p>
+  <button id="start" class="big">はじめる</button>
+  <p class="sub">音が出ます。音量を上げておいてください。</p>
+</section>
+
+<!-- 2. マイクの説明 -->
+<section id="explain" class="screen center" hidden>
+  <p>このあとマイクの許可を聞かれます。<br>「許可」を押してください。<br>録った音は<wbr>このスマートフォンの<wbr>外には出ません。</p>
+  <button id="micok" class="big">OK</button>
+</section>
+
+<!-- 3. メイン画面 -->
+<section id="main" class="screen" hidden>
+  <header>
+    <h1>音のシーケンサー</h1>
+    <span>鳴らしたいマスをタップ</span>
+  </header>
+
+  <div id="grid" role="group" aria-label="16マス"></div>
+
+  <div class="row" role="group" aria-label="速さ">
+    <span class="label">速さ</span>
+    <button class="seg" data-tempo="normal">普通</button>
+    <button class="seg" data-tempo="triplet">3連符</button>
+    <button class="seg" data-tempo="double">倍</button>
+  </div>
+
+  <div class="row" role="group" aria-label="音量">
+    <span class="label">音量</span>
+    <button class="seg" data-vol="large">大</button>
+    <button class="seg" data-vol="mid">中</button>
+    <button class="seg" data-vol="small">小</button>
+  </div>
+
+  <div class="row">
+    <span class="label">自分の音</span>
+    <button id="rec" class="act">● 録音</button>
+    <button id="preview" class="act">♪ 試し聴き</button>
+  </div>
+  <div id="recbar" hidden><i></i></div>
+  <div id="msg" aria-live="polite"></div>
+  <div id="help" hidden></div>
+
+  <details>
+    <summary>こまかい設定</summary>
+    <div class="adj">
+      <button id="earlier">◀ はやく</button>
+      <output id="adjval">0 ミリ秒</output>
+      <button id="later">おそく ▶</button>
+    </div>
+    <p style="margin:8px 0 0">まわりとタイミングがずれるときだけ使います。</p>
+  </details>
+
+  <div class="spacer"></div>
+  <div id="dock">
+    <button id="play" aria-pressed="false">▶ 鳴らす</button>
+    <p id="hint">音が出ないときは、消音スイッチを切ってください。</p>
+  </div>
+</section>
+
+<script>
+'use strict';
+/* =====================================================================
+   あとで変えやすい設定
+   ===================================================================== */
+const BPM = 100;                          // 基準の速さ（1分間の拍数）
+const EPOCH_MS = Date.UTC(2027, 0, 1);    // 全端末共通の起点（2027-01-01 00:00:00 UTC）
+const STEPS = 16;                         // マスの数
+const TEMPO_BEATS = {                     // 16マスが1周する拍数
+  normal: 4,                              //   普通
+  triplet: 3,                             //   3連符（普通の 4/3 倍の速さ）
+  double: 2                               //   倍
+};
+const VOLUMES = { large: 1.0, mid: 0.45, small: 0.18 };
+const SLICE_SEC = 0.4;                    // 録った音から切り出す長さ（秒）
+const MAX_REC_MS = 3000;                  // 録音の最長時間
+const ADJ_LIMIT_MS = 100, ADJ_STEP_MS = 10;
+const LOOKAHEAD_SEC = 0.12;               // 何秒先まで発音を予約するか
+const TICK_MS = 25;                       // 予約の見回り間隔
+const DEFAULT_PATTERN = [1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0];
+const STORE_KEY = 'oto-seq-v1';
+
+/* =====================================================================
+   状態
+   ===================================================================== */
+const $ = s => document.querySelector(s);
+const state = loadState();
+let ctx = null, master = null, gate = null;
+let soundBuf = null;
+let playing = false;
+let lastVoice = null;
+const voices = new Set();
+let lastAudio = -1;                       // 最後に予約した発音の時刻（二重予約よけ）
+let clockSamples = [], clockOffset = 0;   // 壁時計(秒) − AudioContext時刻(秒)
+let latencySec = 0;
+const schedLog = [];                      // 確認用の記録
+let wakeLock = null;
+let silentEl = null;
+let shownStep = -1, rafId = 0;
+
+function loadState() {
+  const d = { pattern: DEFAULT_PATTERN.slice(), tempo: 'normal', vol: 'large', adj: 0, micAsked: false };
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    if (s) {
+      if (Array.isArray(s.pattern) && s.pattern.length === STEPS) d.pattern = s.pattern.map(v => v ? 1 : 0);
+      if (s.tempo in TEMPO_BEATS) d.tempo = s.tempo;
+      if (s.vol in VOLUMES) d.vol = s.vol;
+      if (Number.isFinite(s.adj)) d.adj = Math.max(-ADJ_LIMIT_MS, Math.min(ADJ_LIMIT_MS, s.adj));
+      d.micAsked = !!s.micAsked;
+    }
+  } catch (e) {}
+  return d;
+}
+function saveState() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
+}
+
+/* ---- 録った音の保存（IndexedDB。端末の外には出ない） ---- */
+function idbOpen() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('oto-seq', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function idbSet(key, val) {
+  const db = await idbOpen();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('kv', 'readwrite');
+    tx.objectStore('kv').put(val, key);
+    tx.oncomplete = () => { db.close(); res(); };
+    tx.onerror = () => { db.close(); rej(tx.error); };
+  });
+}
+async function idbGet(key) {
+  const db = await idbOpen();
+  return new Promise((res, rej) => {
+    const rq = db.transaction('kv').objectStore('kv').get(key);
+    rq.onsuccess = () => { db.close(); res(rq.result); };
+    rq.onerror = () => { db.close(); rej(rq.error); };
+  });
+}
+
+/* =====================================================================
+   時間の計算（全員の頭をそろえる部分）
+   ===================================================================== */
+// 1マスの長さ（ミリ秒）。普通=150、3連符=112.5、倍=75（BPM100のとき）
+function stepMs(tempo) {
+  return TEMPO_BEATS[tempo || state.tempo] * 60000 / BPM / STEPS;
+}
+// 起点から数えた通し番号 n のマスが鳴る時刻（壁時計・ミリ秒）
+function stepWallMs(n, tempo) { return EPOCH_MS + n * stepMs(tempo); }
+function mod16(n) { return ((n % STEPS) + STEPS) % STEPS; }
+
+// 壁時計と AudioContext の時計の差を測る。
+// currentTime は少しずつ段になって進むので、直近3秒の最小値を使って安定させる。
+// 毎回 Date.now() から測り直すので、長時間開いていてもずれがたまらない。
+function sampleClock() {
+  const nowMs = Date.now();
+  clockSamples.push([nowMs, nowMs / 1000 - ctx.currentTime]);
+  while (clockSamples.length && clockSamples[0][0] < nowMs - 3000) clockSamples.shift();
+  let m = Infinity;
+  for (const s of clockSamples) if (s[1] < m) m = s[1];
+  clockOffset = m;
+  // 端末の音の遅れ（取れる場合だけ）。急に変わらないようになだらかに追う。
+  let l = 0;
+  if (Number.isFinite(ctx.baseLatency)) l += ctx.baseLatency;
+  if (Number.isFinite(ctx.outputLatency)) l += ctx.outputLatency;
+  l = Math.max(0, Math.min(0.5, l));
+  latencySec = latencySec === 0 ? l : latencySec * 0.9 + l * 0.1;
+}
+// 「壁時計 wallMs に聞こえてほしい音」を予約すべき AudioContext 時刻
+function wallToAudio(wallMs) {
+  return (wallMs + state.adj) / 1000 - clockOffset - latencySec;
+}
+
+function tick() {
+  if (!ctx || ctx.state !== 'running') return;
+  sampleClock();
+  if (!playing || !soundBuf) return;
+  const sMs = stepMs();
+  const now = ctx.currentTime;
+  const firstWall = (now + 0.005 + clockOffset + latencySec) * 1000 - state.adj;
+  let n = Math.ceil((firstWall - EPOCH_MS) / sMs);
+  for (;; n++) {
+    const wall = EPOCH_MS + n * sMs;
+    const at = wallToAudio(wall);
+    if (at >= now + LOOKAHEAD_SEC) break;
+    if (at <= lastAudio + 0.02) continue;
+    lastAudio = at;
+    const step = mod16(n);
+    if (state.pattern[step]) trigger(at);
+    schedLog.push({ n, step, wall, audio: at, on: !!state.pattern[step], tempo: state.tempo });
+    if (schedLog.length > 64) schedLog.shift();
+  }
+}
+
+// 1回鳴らす。前の音は、次の音が出る直前に短く消す。
+function trigger(at) {
+  const src = ctx.createBufferSource();
+  const g = ctx.createGain();
+  src.buffer = soundBuf;
+  src.connect(g); g.connect(gate);
+  if (lastVoice) {
+    const p = lastVoice;
+    try {
+      p.g.gain.setValueAtTime(1, Math.max(0, at - 0.006));
+      p.g.gain.linearRampToValueAtTime(0, at);
+      p.src.stop(at + 0.01);
+    } catch (e) {}
+  }
+  const v = { src, g };
+  src.onended = () => { voices.delete(v); try { g.disconnect(); } catch (e) {} };
+  voices.add(v);
+  lastVoice = v;
+  src.start(at);
+}
+
+/* =====================================================================
+   音の準備
+   ===================================================================== */
+function isIOS() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function setSession(type) {
+  try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) {}
+}
+// 無音の音声ファイル（iPhone の消音スイッチ対策用）
+function silentWavUrl() {
+  const sr = 8000, n = sr / 2, b = new ArrayBuffer(44 + n * 2), v = new DataView(b);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true);
+  v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+}
+
+function initAudio() {
+  if (ctx) return;
+  setSession('playback');                 // 消音スイッチでも鳴るようにする（使える機種のみ）
+  const AC = window.AudioContext || window.webkitAudioContext;
+  ctx = new AC({ latencyHint: 'interactive' });
+  master = ctx.createGain(); master.gain.value = VOLUMES[state.vol];
+  gate = ctx.createGain(); gate.gain.value = 0;
+  gate.connect(master); master.connect(ctx.destination);
+  soundBuf = makeDefaultSound();
+  ctx.resume();
+  if (!navigator.audioSession && isIOS()) {
+    // audioSession が無い古い iPhone 向け：無音の <audio> を流して再生用の状態にする
+    try {
+      silentEl = new Audio(silentWavUrl());
+      silentEl.loop = true; silentEl.setAttribute('playsinline', '');
+      silentEl.play().catch(() => {});
+    } catch (e) {}
+  }
+  setInterval(tick, TICK_MS);
+}
+
+// 仮の音（短い電子音）
+function makeDefaultSound() {
+  const sr = ctx.sampleRate, len = Math.floor(sr * 0.16);
+  const b = ctx.createBuffer(1, len, sr), d = b.getChannelData(0);
+  let ph = 0;
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    ph += 2 * Math.PI * (660 + 500 * Math.exp(-t * 60)) / sr;
+    const fin = Math.min(1, i / (sr * 0.002)), fout = Math.min(1, (len - i) / (sr * 0.005));
+    d[i] = Math.sin(ph) * Math.exp(-t * 28) * 0.8 * fin * fout;
+  }
+  return b;
+}
+function toBuffer(data, sr) {
+  const b = ctx.createBuffer(1, data.length, sr);
+  b.getChannelData(0).set(data);
+  return b;
+}
+async function loadSavedSound() {
+  try {
+    const s = await idbGet('sound');
+    if (s && s.pcm && s.pcm.length && s.sr) soundBuf = toBuffer(s.pcm, s.sr);
+  } catch (e) {}
+}
+
+/* ---- 録った音から「いちばん大きい音の立ち上がり」を探して切り出す ---- */
+function cutSound(data, sr) {
+  const n = data.length, fr = Math.max(1, Math.floor(sr * 0.005));       // 5ミリ秒ごとに見る
+  const frames = Math.floor(n / fr);
+  if (frames < 8) return null;
+  const env = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) {
+    let m = 0;
+    for (let i = f * fr, e = i + fr; i < e; i++) { const a = Math.abs(data[i]); if (a > m) m = a; }
+    env[f] = m;
+  }
+  // ボタンを押す音を拾わないよう、最初と最後を少し除いて探す
+  const fMin = Math.ceil(Math.min(sr * 0.15, n * 0.2) / fr);
+  const fMax = Math.floor((n - (n > sr * 0.6 ? sr * 0.08 : 0)) / fr);
+  let pk = 0, pf = -1;
+  for (let f = fMin; f < fMax; f++) if (env[f] > pk) { pk = env[f]; pf = f; }
+  if (pf < 0 || pk < 0.004) return null;                                  // 小さすぎる
+  let f = pf;
+  const th = pk * 0.15;
+  while (f > fMin && env[f - 1] > th) f--;                                // 立ち上がりまでさかのぼる
+  const start = Math.max(0, f * fr - Math.floor(sr * 0.005));
+  const len = Math.min(Math.floor(sr * SLICE_SEC), n - start);
+  if (len < sr * 0.03) return null;
+  const out = data.slice(start, start + len);
+  let m = 0;
+  for (let i = 0; i < len; i++) { const a = Math.abs(out[i]); if (a > m) m = a; }
+  const gain = Math.min(0.9 / (m || 1), 30);                              // 音量をそろえる
+  const fin = Math.floor(sr * 0.003), fout = Math.min(Math.floor(sr * 0.03), len >> 2);
+  for (let i = 0; i < len; i++) {
+    let k = gain;
+    if (i < fin) k *= i / fin;                                            // フェードイン
+    if (i >= len - fout) k *= (len - 1 - i) / fout;                       // フェードアウト
+    out[i] *= k;
+  }
+  return out;
+}
+
+/* =====================================================================
+   再生・停止
+   ===================================================================== */
+function setPlaying(on) {
+  if (!ctx || on === playing) return;
+  playing = on;
+  const t = ctx.currentTime;
+  gate.gain.cancelScheduledValues(t);
+  if (on) {
+    if (ctx.state !== 'running') ctx.resume();
+    lastAudio = -1;
+    gate.gain.setTargetAtTime(1, t, 0.004);
+    lockOn();
+    cancelAnimationFrame(rafId); rafId = requestAnimationFrame(frame);
+  } else {
+    gate.gain.setTargetAtTime(0, t, 0.008);
+    const old = Array.from(voices);
+    setTimeout(() => old.forEach(v => { try { v.src.stop(); } catch (e) {} }), 70);
+    lockOff();
+    cancelAnimationFrame(rafId);
+    showStep(-1);
+  }
+  const b = $('#play');
+  b.classList.toggle('playing', on);
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  b.textContent = on ? '■ 止める' : '▶ 鳴らす';
+}
+function preview() {
+  if (!ctx || !soundBuf) return;
+  if (ctx.state !== 'running') ctx.resume();
+  const src = ctx.createBufferSource();
+  src.buffer = soundBuf; src.connect(master); src.start();
+}
+
+// いま鳴っているマスを光らせる
+function frame() {
+  if (!playing) return;
+  showStep(mod16(Math.floor((Date.now() - state.adj - EPOCH_MS) / stepMs())));
+  rafId = requestAnimationFrame(frame);
+}
+function showStep(s) {
+  if (s === shownStep) return;
+  const cells = $('#grid').children;
+  if (shownStep >= 0) cells[shownStep].classList.remove('now');
+  if (s >= 0) cells[s].classList.add('now');
+  shownStep = s;
+}
+
+// 再生中は画面が暗くならないようにする（使える場合）
+async function lockOn() {
+  try {
+    if ('wakeLock' in navigator && !wakeLock) {
+      const l = await navigator.wakeLock.request('screen');
+      if (!playing) { l.release().catch(() => {}); return; }
+      wakeLock = l;
+      l.addEventListener('release', () => { if (wakeLock === l) wakeLock = null; });
+    }
+  } catch (e) {}
+}
+function lockOff() {
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !ctx) return;
+  ctx.resume();
+  if (silentEl) silentEl.play().catch(() => {});
+  if (playing) lockOn();
+});
+// 何かの理由で音が止まっていたら、画面にさわったときに戻す
+document.addEventListener('click', () => { if (ctx && ctx.state !== 'running') ctx.resume(); }, true);
+
+/* =====================================================================
+   録音
+   ===================================================================== */
+let recState = 'idle';                    // idle / starting / rec / busy
+let stream = null, mediaRec = null, chunks = [], forcePcm = false;
+let pcmNodes = null, pcmChunks = [];
+let recTimer = 0, recAnim = 0, recStartAt = 0, resumeAfterRec = false;
+
+function canMic() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
+function getMic() {
+  // 環境音をそのまま録るため、自動補正は切る
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+  });
+}
+function stopStream() {
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  setSession('playback');
+  if (ctx) ctx.resume();
+}
+function say(text) { $('#msg').textContent = text || ''; }
+function showMicHelp(kind) {
+  const h = $('#help');
+  if (!kind) { h.hidden = true; return; }
+  h.innerHTML = kind === 'unsupported'
+    ? '<b>このブラウザではマイクが使えません。</b>仮の音でそのまま遊べます。録音したいときは、iPhone は Safari、Android は Chrome でこのページを開いてください。'
+    : '<b>マイクが使えません。</b>仮の音でそのまま遊べます。<br>やり直すには：もう一度「● 録音」を押して「許可」を選びます。聞かれないときは、ページを読みこみ直してください。それでもだめなら、iPhone は「設定 → Safari → マイク」、Android はアドレスバーの左のマーク →「権限」で、マイクを許可にします。';
+  h.hidden = false;
+}
+function recUi() {
+  const b = $('#rec'), on = recState === 'rec';
+  b.classList.toggle('recording', on);
+  b.textContent = on ? '■ 録音おわり' : (recState === 'idle' ? '● 録音' : '…');
+  b.disabled = recState === 'starting' || recState === 'busy';
+  $('#preview').disabled = recState !== 'idle';
+  $('#recbar').hidden = !on;
+}
+
+async function startRec() {
+  if (recState !== 'idle' || !ctx) return;
+  if (!canMic()) { showMicHelp('unsupported'); return; }
+  recState = 'starting'; recUi(); say('マイクを準備しています…');
+  resumeAfterRec = playing;
+  setPlaying(false);                      // 録音中は再生を止める（音割れ・ハウリング防止）
+  try {
+    setSession('play-and-record');
+    stream = await getMic();
+  } catch (e) {
+    stopStream();
+    recState = 'idle'; recUi(); say('');
+    showMicHelp('denied');
+    if (resumeAfterRec) setPlaying(true);
+    return;
+  }
+  showMicHelp(null);
+  mediaRec = null;
+  if (window.MediaRecorder && !forcePcm) {
+    try { mediaRec = new MediaRecorder(stream); } catch (e) { mediaRec = null; }
+  }
+  if (mediaRec) {
+    chunks = [];
+    mediaRec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    mediaRec.onstop = finishMediaRec;
+    mediaRec.start();
+  } else {
+    // MediaRecorder が使えない機種：波形を直接受け取る
+    pcmChunks = [];
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const zero = ctx.createGain(); zero.gain.value = 0;
+    proc.onaudioprocess = e => pcmChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    src.connect(proc); proc.connect(zero); zero.connect(ctx.destination);
+    pcmNodes = { src, proc, zero };
+  }
+  recState = 'rec'; recUi(); say('録音中… 音を出してください');
+  recStartAt = performance.now();
+  recTimer = setTimeout(stopRec, MAX_REC_MS);
+  const bar = $('#recbar i');
+  (function anim() {
+    if (recState !== 'rec') return;
+    bar.style.width = Math.min(100, (performance.now() - recStartAt) / MAX_REC_MS * 100) + '%';
+    recAnim = requestAnimationFrame(anim);
+  })();
+}
+
+function stopRec() {
+  if (recState !== 'rec') return;
+  clearTimeout(recTimer); cancelAnimationFrame(recAnim);
+  recState = 'busy'; recUi(); say('');
+  if (mediaRec) {
+    try { mediaRec.stop(); } catch (e) { stopStream(); endRec(null, 0, true); }
+  } else {
+    const { src, proc, zero } = pcmNodes;
+    proc.onaudioprocess = null;
+    try { src.disconnect(); proc.disconnect(); zero.disconnect(); } catch (e) {}
+    pcmNodes = null;
+    stopStream();
+    let len = 0; for (const c of pcmChunks) len += c.length;
+    const data = new Float32Array(len);
+    let o = 0; for (const c of pcmChunks) { data.set(c, o); o += c.length; }
+    pcmChunks = [];
+    endRec(data, ctx.sampleRate, false);
+  }
+}
+
+function readBlob(blob) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error);
+    fr.readAsArrayBuffer(blob);
+  });
+}
+function decode(ab) {
+  return new Promise((res, rej) => {
+    const p = ctx.decodeAudioData(ab, res, rej);      // 古い Safari はコールバック式のみ
+    if (p && p.catch) p.catch(rej);
+  });
+}
+async function finishMediaRec() {
+  const type = mediaRec.mimeType || (chunks[0] && chunks[0].type) || '';
+  stopStream();
+  try {
+    // 録音形式は機種で違うので、必ず波形に直してから扱う
+    const ab = await readBlob(new Blob(chunks, type ? { type } : undefined));
+    const buf = await decode(ab);
+    const data = new Float32Array(buf.length);
+    for (let c = 0; c < buf.numberOfChannels; c++) {
+      const ch = buf.getChannelData(c);
+      for (let i = 0; i < data.length; i++) data[i] += ch[i] / buf.numberOfChannels;
+    }
+    endRec(data, buf.sampleRate, false);
+  } catch (e) {
+    forcePcm = true;                      // 次からは波形を直接受け取る方法に切り替える
+    endRec(null, 0, true);
+  }
+  chunks = [];
+}
+
+function endRec(data, sr, failed) {
+  recState = 'idle'; recUi();
+  const cut = data ? cutSound(data, sr) : null;
+  if (cut) {
+    soundBuf = toBuffer(cut, sr);
+    idbSet('sound', { sr, pcm: cut }).catch(() => {});
+    say('録れました。録り直しは何度でもできます。');
+  } else {
+    say(failed ? 'うまく録れませんでした。もう一度「● 録音」を押してください。'
+               : '音が小さかったようです。もう一度、近くで録ってください。');
+  }
+  if (resumeAfterRec) setPlaying(true);
+  else if (cut) setTimeout(preview, 150); // 録れた音をすぐ聞かせる
+}
+
+/* =====================================================================
+   画面
+   ===================================================================== */
+function show(id) {
+  for (const s of ['intro', 'explain', 'main']) $('#' + s).hidden = s !== id;
+}
+function buildGrid() {
+  const g = $('#grid');
+  for (let i = 0; i < STEPS; i++) {
+    const b = document.createElement('button');
+    b.className = 'cell';
+    b.innerHTML = '<span class="num">' + (i + 1) + '</span><span class="dot">●</span>';
+    b.addEventListener('click', () => {
+      state.pattern[i] = state.pattern[i] ? 0 : 1;
+      paintCell(i); saveState();
+    });
+    g.appendChild(b);
+  }
+  for (let i = 0; i < STEPS; i++) paintCell(i);
+}
+function paintCell(i) {
+  const b = $('#grid').children[i], on = !!state.pattern[i];
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  b.setAttribute('aria-label', (i + 1) + '番目：' + (on ? '鳴らす' : '鳴らさない'));
+}
+function paintSegs() {
+  document.querySelectorAll('[data-tempo]').forEach(b =>
+    b.setAttribute('aria-pressed', b.dataset.tempo === state.tempo ? 'true' : 'false'));
+  document.querySelectorAll('[data-vol]').forEach(b =>
+    b.setAttribute('aria-pressed', b.dataset.vol === state.vol ? 'true' : 'false'));
+  const a = state.adj;
+  $('#adjval').textContent = (a > 0 ? '+' : '') + a + ' ミリ秒';
+}
+
+buildGrid(); paintSegs();
+
+$('#start').addEventListener('click', async () => {
+  initAudio();
+  await loadSavedSound();
+  if (!canMic()) { show('main'); showMicHelp('unsupported'); }
+  else if (!state.micAsked) show('explain');
+  else show('main');
+});
+
+$('#micok').addEventListener('click', async () => {
+  const b = $('#micok'); b.disabled = true;
+  state.micAsked = true; saveState();
+  let denied = false;
+  try {
+    setSession('play-and-record');
+    stream = await getMic();
+  } catch (e) { denied = true; }
+  stopStream();
+  show('main');
+  if (denied) showMicHelp('denied');
+});
+
+document.querySelectorAll('[data-tempo]').forEach(b => b.addEventListener('click', () => {
+  state.tempo = b.dataset.tempo; paintSegs(); saveState();
+}));
+document.querySelectorAll('[data-vol]').forEach(b => b.addEventListener('click', () => {
+  state.vol = b.dataset.vol; paintSegs(); saveState();
+  if (master) master.gain.setTargetAtTime(VOLUMES[state.vol], ctx.currentTime, 0.01);
+}));
+function nudge(d) {
+  state.adj = Math.max(-ADJ_LIMIT_MS, Math.min(ADJ_LIMIT_MS, state.adj + d));
+  paintSegs(); saveState();
+}
+$('#earlier').addEventListener('click', () => nudge(-ADJ_STEP_MS));
+$('#later').addEventListener('click', () => nudge(ADJ_STEP_MS));
+
+// 「鳴らす／止める」は指がふれた瞬間に反応させる
+let playTouchAt = 0;
+function togglePlay() { if (recState === 'idle') setPlaying(!playing); }
+$('#play').addEventListener('pointerdown', e => {
+  if (e.button) return;
+  playTouchAt = Date.now(); togglePlay();
+});
+$('#play').addEventListener('click', () => {
+  if (Date.now() - playTouchAt > 700) togglePlay();   // キーボード操作などのとき
+});
+
+$('#rec').addEventListener('click', () => {
+  if (recState === 'idle') startRec(); else if (recState === 'rec') stopRec();
+});
+$('#preview').addEventListener('click', preview);
+
+// 動作確認用（画面には出ない）
+window.__oto = {
+  BPM, EPOCH_MS, stepMs, stepWallMs, cutSound, state,
+  debug: () => ({
+    ctxState: ctx && ctx.state, now: Date.now(), currentTime: ctx && ctx.currentTime,
+    clockOffset, latencySec, playing, tempo: state.tempo, adj: state.adj,
+    soundSec: soundBuf && soundBuf.duration, log: schedLog.slice()
+  })
+};
+</script>
+</body>
+</html>
