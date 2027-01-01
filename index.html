@@ -83,6 +83,25 @@ header span{font-size:14px;color:var(--dim)}
 }
 #help b{display:block;font-size:16px}
 
+/* ---- エフェクト（XYパッド） ---- */
+#fxhead{margin:8px 0 0;font-size:15px;color:var(--dim);font-weight:600;text-align:center}
+#fx{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.padname{font-size:17px;font-weight:700;text-align:center;margin-bottom:4px}
+.pad{
+  position:relative;height:0;padding-bottom:100%;overflow:hidden;
+  background-color:var(--panel);border:2px solid var(--line);border-radius:12px;
+  background-image:linear-gradient(rgba(70,80,102,.55) 1px,transparent 1px),linear-gradient(90deg,rgba(70,80,102,.55) 1px,transparent 1px);
+  background-size:25% 25%;
+  touch-action:none;-webkit-touch-callout:none;
+}
+.pad.on{border-color:var(--on)}
+.pad i{
+  position:absolute;width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;
+  background:var(--on);opacity:.9;pointer-events:none;display:none;
+}
+.pad.on i{display:block}
+.padaxis{margin-top:4px;font-size:12px;color:var(--dim);text-align:center;white-space:nowrap}
+
 
 #count{
   position:fixed;inset:0;z-index:10;background:rgba(15,17,21,.96);
@@ -151,6 +170,20 @@ header span{font-size:14px;color:var(--dim)}
   <div id="msg" aria-live="polite"></div>
   <div id="help" hidden></div>
 
+  <p id="fxhead">エフェクト（さわっている間だけ効きます）</p>
+  <div id="fx">
+    <div>
+      <div class="padname">フィルター</div>
+      <div class="pad" id="padFilter" role="group" aria-label="フィルター"><i></i></div>
+      <div class="padaxis">左右：明るさ　上下：クセ</div>
+    </div>
+    <div>
+      <div class="padname">リピート</div>
+      <div class="pad" id="padRepeat" role="group" aria-label="リピート"><i></i></div>
+      <div class="padaxis">左右：細かさ　上下：量</div>
+    </div>
+  </div>
+
   <div class="spacer"></div>
   <div id="dock">
     <button id="play" aria-pressed="false">▶ 鳴らす</button>
@@ -187,6 +220,11 @@ const MAX_REC_MS = 3000;                  // 録音の最長時間
 const COUNT_SEC = 3;                      // 録音前のカウント（秒）
 const LOOKAHEAD_SEC = 0.12;               // 何秒先まで発音を予約するか
 const TICK_MS = 25;                       // 予約の見回り間隔
+const FILTER_MIN_HZ = 200;                // フィルター：パッド左端の明るさ（Hz）
+const FILTER_MAX_HZ = 12000;              // フィルター：パッド右端の明るさ（Hz）
+const FILTER_MAX_Q = 18;                  // フィルター：パッド上端のクセの強さ（dB）
+const REPEAT_DIV = [1, 2, 4, 8];          // リピート：左から、1マスを何回に分けて繰り返すか
+const REPEAT_MIN_MIX = 0.25;              // リピート：パッド下端での効きの量（上端は 1）
 const DEFAULT_PATTERN = [1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0];
 const STORE_KEY = 'oto-seq-v1';
 
@@ -196,6 +234,11 @@ const STORE_KEY = 'oto-seq-v1';
 const $ = s => document.querySelector(s);
 const state = loadState();
 let ctx = null, master = null, gate = null;
+let normalG = null, rollG = null;         // ふつうの音／リピートの音の通り道
+let filt = null, fDry = null, fWet = null, fPost = null;
+const fx = { filter: { on: false, x: 0, y: 0 }, repeat: { on: false, x: 0, y: 0, offset: 0 } };
+const rollVoices = new Set();
+let lastRoll = -1, rollCount = 0;
 let soundBuf = null;
 let playing = false;
 let lastVoice = null;
@@ -320,6 +363,106 @@ function tick() {
     schedLog.push({ n, step, wall, audio: at, on: !!state.pattern[step], tempo: state.tempo });
     if (schedLog.length > 64) schedLog.shift();
   }
+  // リピート：さわっている間、1マスを等分した間隔で音を鳴らし直す（全端末共通の起点にそろえる）
+  if (fx.repeat.on) {
+    const iv = sMs / REPEAT_DIV[Math.min(REPEAT_DIV.length - 1, Math.floor(fx.repeat.x * REPEAT_DIV.length))];
+    const off = Math.max(0, Math.min(fx.repeat.offset, soundBuf.duration - iv / 1000));
+    for (let k = Math.ceil((firstWall - EPOCH_MS) / iv); ; k++) {
+      const at = wallToAudio(EPOCH_MS + k * iv);
+      if (at >= now + LOOKAHEAD_SEC) break;
+      if (at <= lastRoll + 0.004) continue;
+      lastRoll = at;
+      roll(at, iv / 1000, off);
+    }
+  }
+}
+
+// リピートの1回ぶん。録った音の off 秒目から dur 秒だけ鳴らす。
+function roll(at, dur, off) {
+  const src = ctx.createBufferSource(), g = ctx.createGain();
+  const f = Math.min(0.004, dur / 4);
+  src.buffer = soundBuf;
+  src.connect(g); g.connect(rollG);
+  g.gain.setValueAtTime(0, at);
+  g.gain.linearRampToValueAtTime(1, at + Math.min(0.002, f));
+  g.gain.setValueAtTime(1, at + dur - f);
+  g.gain.linearRampToValueAtTime(0, at + dur);
+  const v = { src };
+  src.onended = () => { rollVoices.delete(v); try { g.disconnect(); } catch (e) {} };
+  rollVoices.add(v); rollCount++;
+  src.start(at, off);
+  src.stop(at + dur + 0.005);
+}
+
+/* ---- エフェクト（XYパッド）。さわっている間だけ効き、離すと元の音に戻る ---- */
+function applyFilter(jump) {
+  if (!ctx) return;
+  const f = fx.filter, t = ctx.currentTime;
+  if (f.on) {
+    const hz = FILTER_MIN_HZ * Math.pow(FILTER_MAX_HZ / FILTER_MIN_HZ, f.x);
+    const q = f.y * FILTER_MAX_Q;
+    const k = Math.pow(10, -q / 40);      // クセを上げたぶん、音量を少し下げる
+    if (jump) {
+      filt.frequency.cancelScheduledValues(t); filt.Q.cancelScheduledValues(t); fPost.gain.cancelScheduledValues(t);
+      filt.frequency.setValueAtTime(hz, t); filt.Q.setValueAtTime(q, t); fPost.gain.setValueAtTime(k, t);
+    } else {
+      filt.frequency.setTargetAtTime(hz, t, 0.015); filt.Q.setTargetAtTime(q, t, 0.015);
+      fPost.gain.setTargetAtTime(k, t, 0.015);
+    }
+  }
+  fWet.gain.setTargetAtTime(f.on ? 1 : 0, t, 0.008);
+  fDry.gain.setTargetAtTime(f.on ? 0 : 1, t, 0.008);
+}
+function applyRepeat(jump) {
+  if (!ctx) return;
+  const r = fx.repeat, t = ctx.currentTime;
+  if (jump) {
+    // さわった瞬間に鳴っていた位置から繰り返す（何も鳴っていなければ音の頭から）
+    const v = lastVoice;
+    r.offset = (v && t >= v.at && t < v.end) ? v.offset + (t - v.at) : 0;
+    lastRoll = -1;
+  }
+  const m = r.on ? REPEAT_MIN_MIX + (1 - REPEAT_MIN_MIX) * r.y : 0;
+  rollG.gain.setTargetAtTime(Math.sqrt(m), t, 0.005);
+  normalG.gain.setTargetAtTime(Math.sqrt(1 - m), t, 0.005);
+  if (!r.on) {
+    const old = Array.from(rollVoices);
+    setTimeout(() => old.forEach(v => { try { v.src.stop(); } catch (e) {} }), 40);
+  }
+}
+// 大きすぎる音だけを丸める（0.9 までは何も変えない）
+function clipCurve() {
+  const n = 4097, c = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = i / (n - 1) * 2 - 1, a = Math.abs(x);
+    c[i] = a <= 0.9 ? x : Math.sign(x) * (0.9 + 0.1 * Math.tanh((a - 0.9) / 0.1));
+  }
+  return c;
+}
+function bindPad(el, key, apply) {
+  const dot = el.querySelector('i');
+  let pid = null;
+  const c01 = v => Math.max(0, Math.min(1, v));
+  const move = e => {
+    const r = el.getBoundingClientRect();
+    const x = c01((e.clientX - r.left) / r.width), y = c01(1 - (e.clientY - r.top) / r.height);
+    fx[key].x = x; fx[key].y = y;
+    dot.style.left = x * 100 + '%'; dot.style.top = (1 - y) * 100 + '%';
+  };
+  el.addEventListener('pointerdown', e => {
+    if (e.button || pid !== null) return;
+    pid = e.pointerId;
+    try { el.setPointerCapture(pid); } catch (err) {}
+    move(e); fx[key].on = true; el.classList.add('on'); apply(true);
+    e.preventDefault();
+  });
+  el.addEventListener('pointermove', e => { if (e.pointerId === pid) { move(e); apply(false); } });
+  const up = e => {
+    if (e.pointerId !== pid) return;
+    pid = null; fx[key].on = false; el.classList.remove('on'); apply(false);
+  };
+  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(n, up);
+  el.addEventListener('contextmenu', e => e.preventDefault());
 }
 
 // 1回鳴らす。at から dur 秒ぶん、録った音の offset 秒目から流す。
@@ -329,7 +472,7 @@ function trigger(at, dur, offset) {
   const src = ctx.createBufferSource();
   const g = ctx.createGain();
   src.buffer = soundBuf;
-  src.connect(g); g.connect(gate);
+  src.connect(g); g.connect(normalG);
   if (lastVoice) {
     const p = lastVoice;
     // 前の音が自分のフェードアウトに入る前なら、ここで切る
@@ -352,7 +495,7 @@ function trigger(at, dur, offset) {
   }
   g.gain.setValueAtTime(1, end - FADE_OUT);
   g.gain.linearRampToValueAtTime(0, end);
-  const v = { src, g, end };
+  const v = { src, g, end, at, offset };
   src.onended = () => { voices.delete(v); try { g.disconnect(); } catch (e) {} };
   voices.add(v);
   lastVoice = v;
@@ -388,7 +531,16 @@ function initAudio() {
   ctx = new AC({ latencyHint: 'interactive' });
   master = ctx.createGain(); master.gain.value = VOLUME;
   gate = ctx.createGain(); gate.gain.value = 0;
-  gate.connect(master); master.connect(ctx.destination);
+  // 音の通り道： 各音 → normalG / rollG → gate → フィルター（効かせないときは素通し）→ 丸め → master
+  normalG = ctx.createGain(); rollG = ctx.createGain(); rollG.gain.value = 0;
+  normalG.connect(gate); rollG.connect(gate);
+  filt = ctx.createBiquadFilter(); filt.type = 'lowpass';
+  filt.frequency.value = FILTER_MAX_HZ; filt.Q.value = 0;
+  fDry = ctx.createGain(); fWet = ctx.createGain(); fWet.gain.value = 0; fPost = ctx.createGain();
+  const clip = ctx.createWaveShaper(); clip.curve = clipCurve();
+  gate.connect(fDry); gate.connect(filt); filt.connect(fPost); fPost.connect(fWet);
+  fDry.connect(clip); fWet.connect(clip); clip.connect(master);
+  master.connect(ctx.destination);
   soundBuf = makeDefaultSound();
   ctx.resume();
   if (!navigator.audioSession && isIOS()) {
@@ -801,6 +953,8 @@ $('#rec').addEventListener('click', () => {
 });
 $('#countstop').addEventListener('click', stopRec);
 $('#preview').addEventListener('click', preview);
+bindPad($('#padFilter'), 'filter', applyFilter);
+bindPad($('#padRepeat'), 'repeat', applyRepeat);
 
 // 動作確認用（画面には出ない）
 window.__oto = {
@@ -808,7 +962,10 @@ window.__oto = {
   debug: () => ({
     ctxState: ctx && ctx.state, now: Date.now(), currentTime: ctx && ctx.currentTime,
     clockOffset, latencySec, playing, tempo: state.tempo, adj: state.adj,
-    soundSec: soundBuf && soundBuf.duration, log: schedLog.slice()
+    soundSec: soundBuf && soundBuf.duration, log: schedLog.slice(),
+    fx: JSON.parse(JSON.stringify(fx)), rollCount, rollLive: rollVoices.size,
+    nodes: ctx && { hz: filt.frequency.value, q: filt.Q.value, post: fPost.gain.value, wet: fWet.gain.value,
+                    dry: fDry.gain.value, roll: rollG.gain.value, normal: normalG.gain.value }
   })
 };
 </script>
