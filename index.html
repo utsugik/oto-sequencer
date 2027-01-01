@@ -100,6 +100,13 @@ header span{font-size:14px;color:var(--dim)}
   background:var(--on);opacity:.9;pointer-events:none;display:none;
 }
 .pad.on i{display:block}
+.padwide{grid-column:1 / -1}
+.padwide .pad{padding-bottom:46%;background-size:25% 50%}
+#reverse{
+  grid-column:1 / -1;background:var(--panel);border:2px solid var(--line);border-radius:12px;
+  font-size:19px;font-weight:700;padding:12px 2px;min-height:64px;touch-action:none;-webkit-touch-callout:none;
+}
+#reverse.on{background:var(--on);border-color:var(--on);color:#1a1200}
 .padaxis{margin-top:4px;font-size:12px;color:var(--dim);text-align:center;white-space:nowrap}
 
 
@@ -182,6 +189,12 @@ header span{font-size:14px;color:var(--dim)}
       <div class="pad" id="padRepeat" role="group" aria-label="リピート"><i></i></div>
       <div class="padaxis">左右：細かさ　上下：量</div>
     </div>
+    <div class="padwide">
+      <div class="padname">ディレイ（やまびこ）</div>
+      <div class="pad" id="padDelay" role="group" aria-label="ディレイ"><i></i></div>
+      <div class="padaxis">左右：やまびこの間隔　上下：くり返す回数</div>
+    </div>
+    <button id="reverse" aria-pressed="false">◀ 逆再生（押している間）</button>
   </div>
 
   <div class="spacer"></div>
@@ -225,6 +238,10 @@ const FILTER_MAX_HZ = 12000;              // フィルター：パッド右端�
 const FILTER_MAX_Q = 18;                  // フィルター：パッド上端のクセの強さ（dB）
 const REPEAT_DIV = [1, 2, 4, 8];          // リピート：左から、1マスを何回に分けて繰り返すか
 const REPEAT_MIN_MIX = 0.25;              // リピート：パッド下端での効きの量（上端は 1）
+const DELAY_STEPS = [1, 2, 3, 4];          // ディレイ：左から、やまびこの間隔（マスの数）
+const DELAY_MIN_FB = 0.2;                 // ディレイ：パッド下端でのくり返しの強さ
+const DELAY_MAX_FB = 0.75;                // ディレイ：パッド上端でのくり返しの強さ（1 未満にすること）
+const DELAY_WET = 0.7;                    // ディレイ：やまびこの音量
 const DEFAULT_PATTERN = [1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0];
 const STORE_KEY = 'oto-seq-v1';
 
@@ -236,7 +253,12 @@ const state = loadState();
 let ctx = null, master = null, gate = null;
 let normalG = null, rollG = null;         // ふつうの音／リピートの音の通り道
 let filt = null, fDry = null, fWet = null, fPost = null;
-const fx = { filter: { on: false, x: 0, y: 0 }, repeat: { on: false, x: 0, y: 0, offset: 0 } };
+let dSend = null, dly = null, dFb = null;
+let revBuf = null, revOf = null;          // 逆向きにした音と、その元になった音
+const fx = {
+  filter: { on: false, x: 0, y: 0 }, repeat: { on: false, x: 0, y: 0, offset: 0 },
+  delay: { on: false, x: 0, y: 0 }, reverse: { on: false }
+};
 const rollVoices = new Set();
 let lastRoll = -1, rollCount = 0;
 let soundBuf = null;
@@ -381,7 +403,8 @@ function tick() {
 function roll(at, dur, off) {
   const src = ctx.createBufferSource(), g = ctx.createGain();
   const f = Math.min(0.004, dur / 4);
-  src.buffer = soundBuf;
+  const rev = fx.reverse.on;
+  src.buffer = rev ? reversed() : soundBuf;
   src.connect(g); g.connect(rollG);
   g.gain.setValueAtTime(0, at);
   g.gain.linearRampToValueAtTime(1, at + Math.min(0.002, f));
@@ -390,7 +413,7 @@ function roll(at, dur, off) {
   const v = { src };
   src.onended = () => { rollVoices.delete(v); try { g.disconnect(); } catch (e) {} };
   rollVoices.add(v); rollCount++;
-  src.start(at, off);
+  src.start(at, rev ? Math.max(0, soundBuf.duration - off - dur) : off);
   src.stop(at + dur + 0.005);
 }
 
@@ -429,6 +452,30 @@ function applyRepeat(jump) {
     const old = Array.from(rollVoices);
     setTimeout(() => old.forEach(v => { try { v.src.stop(); } catch (e) {} }), 40);
   }
+}
+// ディレイ：さわっている間だけ音をやまびこに送る。離すと、残った響きだけが自然に消えていく。
+function applyDelay(jump) {
+  if (!ctx) return;
+  const d = fx.delay, t = ctx.currentTime;
+  if (d.on) {
+    const sec = DELAY_STEPS[Math.min(DELAY_STEPS.length - 1, Math.floor(d.x * DELAY_STEPS.length))] * stepMs() / 1000;
+    const fb = DELAY_MIN_FB + (DELAY_MAX_FB - DELAY_MIN_FB) * d.y;
+    if (jump) { dly.delayTime.cancelScheduledValues(t); dly.delayTime.setValueAtTime(sec, t); }
+    else dly.delayTime.setTargetAtTime(sec, t, 0.02);
+    dFb.gain.setTargetAtTime(fb, t, 0.02);
+  }
+  dSend.gain.setTargetAtTime(d.on ? 1 : 0, t, 0.008);
+}
+// 録った音を逆向きにしたもの（音が変わったときだけ作り直す）
+function reversed() {
+  if (revOf !== soundBuf) {
+    const a = soundBuf.getChannelData(0), n = a.length;
+    revBuf = ctx.createBuffer(1, n, soundBuf.sampleRate);
+    const b = revBuf.getChannelData(0);
+    for (let i = 0; i < n; i++) b[i] = a[n - 1 - i];
+    revOf = soundBuf;
+  }
+  return revBuf;
 }
 // 大きすぎる音だけを丸める（0.9 までは何も変えない）
 function clipCurve() {
@@ -471,7 +518,8 @@ const FADE_OUT = 0.03;
 function trigger(at, dur, offset) {
   const src = ctx.createBufferSource();
   const g = ctx.createGain();
-  src.buffer = soundBuf;
+  const rev = fx.reverse.on;
+  src.buffer = rev ? reversed() : soundBuf;
   src.connect(g); g.connect(normalG);
   if (lastVoice) {
     const p = lastVoice;
@@ -487,7 +535,7 @@ function trigger(at, dur, offset) {
     }
   }
   const end = at + dur;
-  if (offset > 0) {                         // 途中から入るときは頭を短くフェードイン
+  if (offset > 0 || rev) {                  // 途中から入るとき・逆再生のときは頭を短くフェードイン
     g.gain.setValueAtTime(0, at);
     g.gain.linearRampToValueAtTime(1, at + 0.005);
   } else {
@@ -499,7 +547,9 @@ function trigger(at, dur, offset) {
   src.onended = () => { voices.delete(v); try { g.disconnect(); } catch (e) {} };
   voices.add(v);
   lastVoice = v;
-  src.start(at, offset);
+  // 逆再生：鳴らすはずだった区間（音の頭から dur+offset 秒ぶん）を後ろから流す
+  const D = soundBuf.duration;
+  src.start(at, rev ? Math.max(0, D - Math.min(dur + offset, D)) + offset : offset);
   src.stop(end + 0.01);
 }
 
@@ -539,7 +589,15 @@ function initAudio() {
   fDry = ctx.createGain(); fWet = ctx.createGain(); fWet.gain.value = 0; fPost = ctx.createGain();
   const clip = ctx.createWaveShaper(); clip.curve = clipCurve();
   gate.connect(fDry); gate.connect(filt); filt.connect(fPost); fPost.connect(fWet);
-  fDry.connect(clip); fWet.connect(clip); clip.connect(master);
+  const fOut = ctx.createGain();
+  fDry.connect(fOut); fWet.connect(fOut); fOut.connect(clip); clip.connect(master);
+  // ディレイ： fOut → dSend → dly →（DELAY_WET）→ 丸め。dly → dFb → dly でくり返す
+  dSend = ctx.createGain(); dSend.gain.value = 0;
+  dly = ctx.createDelay(4); dly.delayTime.value = 0.25;
+  dFb = ctx.createGain(); dFb.gain.value = DELAY_MIN_FB;
+  const dWet = ctx.createGain(); dWet.gain.value = DELAY_WET;
+  fOut.connect(dSend); dSend.connect(dly); dly.connect(dFb); dFb.connect(dly);
+  dly.connect(dWet); dWet.connect(clip);
   master.connect(ctx.destination);
   soundBuf = makeDefaultSound();
   ctx.resume();
@@ -955,6 +1013,24 @@ $('#countstop').addEventListener('click', stopRec);
 $('#preview').addEventListener('click', preview);
 bindPad($('#padFilter'), 'filter', applyFilter);
 bindPad($('#padRepeat'), 'repeat', applyRepeat);
+bindPad($('#padDelay'), 'delay', applyDelay);
+(function () {                            // 逆再生：押している間だけ
+  const b = $('#reverse');
+  let pid = null;
+  const set = on => {
+    fx.reverse.on = on; b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  };
+  b.addEventListener('pointerdown', e => {
+    if (e.button || pid !== null) return;
+    pid = e.pointerId;
+    try { b.setPointerCapture(pid); } catch (err) {}
+    set(true); e.preventDefault();
+  });
+  const up = e => { if (e.pointerId === pid) { pid = null; set(false); } };
+  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(n, up);
+  b.addEventListener('contextmenu', e => e.preventDefault());
+})();
 
 // 動作確認用（画面には出ない）
 window.__oto = {
@@ -965,7 +1041,9 @@ window.__oto = {
     soundSec: soundBuf && soundBuf.duration, log: schedLog.slice(),
     fx: JSON.parse(JSON.stringify(fx)), rollCount, rollLive: rollVoices.size,
     nodes: ctx && { hz: filt.frequency.value, q: filt.Q.value, post: fPost.gain.value, wet: fWet.gain.value,
-                    dry: fDry.gain.value, roll: rollG.gain.value, normal: normalG.gain.value }
+                    dry: fDry.gain.value, roll: rollG.gain.value, normal: normalG.gain.value,
+                    dSend: dSend.gain.value, dTime: dly.delayTime.value, dFb: dFb.gain.value },
+    last: lastVoice && { rev: lastVoice.src.buffer === revBuf, at: lastVoice.at, end: lastVoice.end }
   })
 };
 </script>
