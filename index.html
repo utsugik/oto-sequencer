@@ -181,6 +181,7 @@ const TEMPO_BEATS = {                     // 16マスが1周する拍数
 };
 const VOLUME = 1.0;                       // アプリ側の音量（音の大きさはスマートフォン本体の音量で変える）
 const SLICE_SEC = 0.4;                    // 1回の発音の最短の長さ（秒）。繋がったマスはその分だけ長く鳴る
+const MAX_TIE = 4;                        // 1つの長い音として繋げるマスの最大数
 const KEEP_SEC = 3.0;                     // 録った音を立ち上がりから最長何秒ぶん保存するか
 const MAX_REC_MS = 3000;                  // 録音の最長時間
 const COUNT_SEC = 3;                      // 録音前のカウント（秒）
@@ -301,10 +302,13 @@ function tick() {
     const step = mod16(n);
     const fresh = freshStart; freshStart = false;
     if (state.pattern[step]) {
-      // 連続して選ばれたマスは1つの長い音にする（16→1 はまたがない）
-      let s0 = step, s1 = step;
-      while (s0 > 0 && state.pattern[s0 - 1]) s0--;
-      while (s1 < STEPS - 1 && state.pattern[s1 + 1]) s1++;
+      // 連続して選ばれたマスは1つの長い音にする（16→1 はまたがない）。
+      // 連続の頭から MAX_TIE マスずつに区切り、区切りの頭で鳴らし直す。
+      let r0 = step, r1 = step;
+      while (r0 > 0 && state.pattern[r0 - 1]) r0--;
+      while (r1 < STEPS - 1 && state.pattern[r1 + 1]) r1++;
+      const s0 = r0 + Math.floor((step - r0) / MAX_TIE) * MAX_TIE;
+      const s1 = Math.min(s0 + MAX_TIE - 1, r1);
       const total = Math.max((s1 - s0 + 1) * sMs / 1000, SLICE_SEC);
       if (step === s0) trigger(at, total, 0);
       else if (fresh) {
